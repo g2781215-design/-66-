@@ -1,0 +1,245 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+#region ======================= STRATEGY =======================
+
+// Данные поездки
+public class TravelRequest
+{
+    public double DistanceKm { get; set; }
+    public string ServiceClass { get; set; } // Economy / Business
+    public int Passengers { get; set; }
+    public bool HasBaggage { get; set; }
+    public bool IsChildDiscount { get; set; }
+    public bool IsSeniorDiscount { get; set; }
+}
+
+// Интерфейс стратегии
+public interface ICostCalculationStrategy
+{
+    decimal CalculateCost(TravelRequest request);
+}
+
+// Самолет
+public class PlaneStrategy : ICostCalculationStrategy
+{
+    public decimal CalculateCost(TravelRequest request)
+    {
+        decimal baseRate = 0.8m;
+        decimal cost = (decimal)request.DistanceKm * baseRate;
+
+        if (request.ServiceClass == "Business")
+            cost *= 1.8m;
+
+        if (request.HasBaggage)
+            cost += 500;
+
+        return ApplyDiscounts(cost, request);
+    }
+
+    private decimal ApplyDiscounts(decimal cost, TravelRequest r)
+    {
+        if (r.IsChildDiscount) cost *= 0.5m;
+        if (r.IsSeniorDiscount) cost *= 0.8m;
+        return cost * r.Passengers;
+    }
+}
+
+// Поезд
+public class TrainStrategy : ICostCalculationStrategy
+{
+    public decimal CalculateCost(TravelRequest request)
+    {
+        decimal baseRate = 0.4m;
+        decimal cost = (decimal)request.DistanceKm * baseRate;
+
+        if (request.ServiceClass == "Business")
+            cost *= 1.4m;
+
+        return cost * request.Passengers;
+    }
+}
+
+// Автобус
+public class BusStrategy : ICostCalculationStrategy
+{
+    public decimal CalculateCost(TravelRequest request)
+    {
+        decimal baseRate = 0.25m;
+        decimal cost = (decimal)request.DistanceKm * baseRate;
+        return cost * request.Passengers;
+    }
+}
+
+// Контекст
+public class TravelBookingContext
+{
+    private ICostCalculationStrategy _strategy;
+
+    public void SetStrategy(ICostCalculationStrategy strategy)
+    {
+        _strategy = strategy ?? throw new ArgumentNullException("Стратегия не выбрана");
+    }
+
+    public decimal Calculate(TravelRequest request)
+    {
+        if (_strategy == null)
+            throw new InvalidOperationException("Стратегия расчета не установлена");
+
+        if (request.DistanceKm <= 0 || request.Passengers <= 0)
+            throw new ArgumentException("Некорректные данные поездки");
+
+        return _strategy.CalculateCost(request);
+    }
+}
+
+#endregion
+
+#region ======================= OBSERVER =======================
+
+public interface IObserver
+{
+    Task UpdateAsync(string stock, decimal price);
+    string Name { get; }
+}
+
+public interface ISubject
+{
+    void Subscribe(string stock, IObserver observer);
+    void Unsubscribe(string stock, IObserver observer);
+    Task NotifyAsync(string stock, decimal price);
+}
+
+// Биржа
+public class StockExchange : ISubject
+{
+    private Dictionary<string, List<IObserver>> _subscribers = new();
+    private Dictionary<string, decimal> _stocks = new();
+
+    public void Subscribe(string stock, IObserver observer)
+    {
+        if (!_subscribers.ContainsKey(stock))
+            _subscribers[stock] = new List<IObserver>();
+
+        _subscribers[stock].Add(observer);
+        Console.WriteLine($"[LOG] {observer.Name} подписан на {stock}");
+    }
+
+    public void Unsubscribe(string stock, IObserver observer)
+    {
+        if (_subscribers.ContainsKey(stock))
+        {
+            _subscribers[stock].Remove(observer);
+            Console.WriteLine($"[LOG] {observer.Name} отписан от {stock}");
+        }
+    }
+
+    public async Task SetStockPrice(string stock, decimal price)
+    {
+        _stocks[stock] = price;
+        Console.WriteLine($"[MARKET] {stock} новая цена: {price}");
+        await NotifyAsync(stock, price);
+    }
+
+    public async Task NotifyAsync(string stock, decimal price)
+    {
+        if (_subscribers.ContainsKey(stock))
+        {
+            var tasks = _subscribers[stock]
+                .Select(o => o.UpdateAsync(stock, price));
+
+            await Task.WhenAll(tasks);
+        }
+    }
+}
+
+// Трейдер
+public class Trader : IObserver
+{
+    public string Name { get; }
+
+    public Trader(string name)
+    {
+        Name = name;
+    }
+
+    public async Task UpdateAsync(string stock, decimal price)
+    {
+        await Task.Delay(200);
+        Console.WriteLine($"Трейдер {Name}: {stock} = {price}");
+    }
+}
+
+// Торговый робот
+public class TradingRobot : IObserver
+{
+    public string Name { get; }
+    private decimal _threshold;
+
+    public TradingRobot(string name, decimal threshold)
+    {
+        Name = name;
+        _threshold = threshold;
+    }
+
+    public async Task UpdateAsync(string stock, decimal price)
+    {
+        await Task.Delay(100);
+
+        if (price < _threshold)
+            Console.WriteLine($"Робот {Name}: Покупаю {stock} по {price}");
+        else
+            Console.WriteLine($"Робот {Name}: Цена {stock} слишком высокая");
+    }
+}
+
+#endregion
+
+class Program
+{
+    static async Task Main()
+    {
+        Console.WriteLine("=== СИСТЕМА БРОНИРОВАНИЯ ===");
+
+        var context = new TravelBookingContext();
+
+        Console.WriteLine("Выберите транспорт: 1-Самолет 2-Поезд 3-Автобус");
+        string choice = Console.ReadLine();
+
+        switch (choice)
+        {
+            case "1": context.SetStrategy(new PlaneStrategy()); break;
+            case "2": context.SetStrategy(new TrainStrategy()); break;
+            case "3": context.SetStrategy(new BusStrategy()); break;
+            default: throw new Exception("Неверный выбор");
+        }
+
+        var request = new TravelRequest
+        {
+            DistanceKm = 1000,
+            ServiceClass = "Business",
+            Passengers = 2,
+            HasBaggage = true,
+            IsChildDiscount = false,
+            IsSeniorDiscount = true
+        };
+
+        decimal total = context.Calculate(request);
+        Console.WriteLine($"ИТОГОВАЯ СТОИМОСТЬ: {total}");
+
+        Console.WriteLine("\n=== БИРЖЕВАЯ СИСТЕМА ===");
+
+        var exchange = new StockExchange();
+
+        var trader1 = new Trader("Alex");
+        var robot1 = new TradingRobot("AutoBot", 100);
+
+        exchange.Subscribe("AAPL", trader1);
+        exchange.Subscribe("AAPL", robot1);
+
+        await exchange.SetStockPrice("AAPL", 120);
+        await exchange.SetStockPrice("AAPL", 90);
+    }
+}
